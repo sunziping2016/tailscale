@@ -65,7 +65,7 @@ func (n *nftablesRunner) DeletePortMapRuleForSvc(svc, tun string, targetIP netip
 	if err != nil {
 		return fmt.Errorf("error setting up nftables for IP family of %s: %w", targetIP, err)
 	}
-	t, err := getTableIfExists(n.conn, table.Proto, "nat")
+	t, err := getTableIfExists(n.conn, table.Proto, tableNameDedicated)
 	if err != nil {
 		return fmt.Errorf("error checking if nat table exists: %w", err)
 	}
@@ -100,7 +100,7 @@ func (n *nftablesRunner) DeleteSvc(svc, tun string, targetIPs []netip.Addr, pm [
 		if err != nil {
 			return fmt.Errorf("error setting up nftables for IP family of %s: %w", tip, err)
 		}
-		t, err := getTableIfExists(n.conn, table.Proto, "nat")
+		t, err := getTableIfExists(n.conn, table.Proto, tableNameDedicated)
 		if err != nil {
 			return fmt.Errorf("error checking if nat table exists: %w", err)
 		}
@@ -148,7 +148,7 @@ func (n *nftablesRunner) DeleteDNATRuleForSvc(svcName string, origDst, dst netip
 	if err != nil {
 		return fmt.Errorf("error setting up nftables for IP family of %s: %w", origDst, err)
 	}
-	t, err := getTableIfExists(n.conn, table.Proto, "nat")
+	t, err := getTableIfExists(n.conn, table.Proto, tableNameDedicated)
 	if err != nil {
 		return fmt.Errorf("error checking if nat table exists: %w", err)
 	}
@@ -156,7 +156,7 @@ func (n *nftablesRunner) DeleteDNATRuleForSvc(svcName string, origDst, dst netip
 		return nil
 	}
 	ch, err := getChainFromTable(n.conn, t, "PREROUTING")
-	if errors.Is(err, errorChainNotFound{tableName: "nat", chainName: "PREROUTING"}) {
+	if errors.Is(err, errorChainNotFound{tableName: tableNameDedicated, chainName: "PREROUTING"}) {
 		return nil
 	}
 	if err != nil {
@@ -261,7 +261,7 @@ func (n *nftablesRunner) ensureChainForSvc(svc string, targetIP netip.Addr) (*nf
 	if err != nil {
 		return nil, nil, fmt.Errorf("error setting up nftables for IP family of %v: %w", targetIP, err)
 	}
-	nat, err := createTableIfNotExist(n.conn, table.Proto, "nat")
+	nat, err := createTableIfNotExist(n.conn, table.Proto, tableNameDedicated)
 	if err != nil {
 		return nil, nil, fmt.Errorf("error ensuring nat table: %w", err)
 	}

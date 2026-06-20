@@ -26,6 +26,10 @@ const (
 	chainNameForward     = "ts-forward"
 	chainNameInput       = "ts-input"
 	chainNamePostrouting = "ts-postrouting"
+
+	chainNameManglePrerouting = "ts-mangle-prerouting"
+	chainNameMangleOutput     = "ts-mangle-output"
+	tableNameDedicated        = "tailscale"
 )
 
 // chainTypeRegular is an nftables chain that does not apply to a hook.
@@ -81,7 +85,7 @@ func (n *nftablesRunner) ensurePreroutingChain(dst netip.Addr) (*nftables.Table,
 	if err != nil {
 		return nil, nil, fmt.Errorf("error setting up nftables for IP family of %v: %w", dst, err)
 	}
-	nat, err := createTableIfNotExist(n.conn, table.Proto, "nat")
+	nat, err := createTableIfNotExist(n.conn, table.Proto, tableNameDedicated)
 	if err != nil {
 		return nil, nil, fmt.Errorf("error ensuring nat table: %w", err)
 	}
@@ -206,7 +210,7 @@ func (n *nftablesRunner) EnsureSNATForDst(src, dst netip.Addr) error {
 	if err != nil {
 		return fmt.Errorf("error setting up nftables for IP family of %v: %w", dst, err)
 	}
-	nat, err := createTableIfNotExist(n.conn, table.Proto, "nat")
+	nat, err := createTableIfNotExist(n.conn, table.Proto, tableNameDedicated)
 	if err != nil {
 		return fmt.Errorf("error ensuring nat table exists: %w", err)
 	}
@@ -271,7 +275,7 @@ func (n *nftablesRunner) ClampMSSToPMTU(tun string, addr netip.Addr) error {
 	if err != nil {
 		return fmt.Errorf("error setting up nftables for IP family of %v: %w", addr, err)
 	}
-	filterTable, err := createTableIfNotExist(n.conn, table.Proto, "filter")
+	filterTable, err := createTableIfNotExist(n.conn, table.Proto, tableNameDedicated)
 	if err != nil {
 		return fmt.Errorf("error ensuring filter table: %w", err)
 	}
@@ -911,11 +915,7 @@ func (n *nftablesRunner) getTables() []*nftable {
 func (n *nftablesRunner) AddChains() error {
 	polAccept := nftables.ChainPolicyAccept
 	for _, table := range n.getTables() {
-		// Create the filter table if it doesn't exist, this table name is the same
-		// as the name used by iptables-nft and ufw. We install rules into the
-		// same conventional table so that `accept` verdicts from our jump
-		// chains are conclusive.
-		filter, err := createTableIfNotExist(n.conn, table.Proto, "filter")
+		filter, err := createTableIfNotExist(n.conn, table.Proto, tableNameDedicated)
 		if err != nil {
 			return fmt.Errorf("create table: %w", err)
 		}
@@ -935,11 +935,7 @@ func (n *nftablesRunner) AddChains() error {
 			return fmt.Errorf("create input chain: %w", err)
 		}
 
-		// Create the nat table if it doesn't exist, this table name is the same
-		// as the name used by iptables-nft and ufw. We install rules into the
-		// same conventional table so that `accept` verdicts from our jump
-		// chains are conclusive.
-		nat, err := createTableIfNotExist(n.conn, table.Proto, "nat")
+		nat, err := createTableIfNotExist(n.conn, table.Proto, tableNameDedicated)
 		if err != nil {
 			return fmt.Errorf("create table: %w", err)
 		}
@@ -2249,11 +2245,11 @@ func (n *nftablesRunner) AddConnmarkSaveRule() error {
 	for _, table := range n.getTables() {
 		mangleTable := &nftables.Table{
 			Family: table.Proto,
-			Name:   "mangle",
+			Name:   tableNameDedicated,
 		}
 
 		// Check PREROUTING chain for restore rule
-		preroutingChain, err := getChainFromTable(conn, mangleTable, "PREROUTING")
+		preroutingChain, err := getChainFromTable(conn, mangleTable, chainNameManglePrerouting)
 		if err == nil {
 			rules, _ := conn.GetRules(preroutingChain.Table, preroutingChain)
 			for _, rule := range rules {
@@ -2270,16 +2266,16 @@ func (n *nftablesRunner) AddConnmarkSaveRule() error {
 		// Get or create mangle table
 		mangleTable := &nftables.Table{
 			Family: table.Proto,
-			Name:   "mangle",
+			Name:   tableNameDedicated,
 		}
 		conn.AddTable(mangleTable)
 
 		// Get or create PREROUTING chain
-		preroutingChain, err := getChainFromTable(conn, mangleTable, "PREROUTING")
+		preroutingChain, err := getChainFromTable(conn, mangleTable, chainNameManglePrerouting)
 		if err != nil {
 			// Chain doesn't exist, create it
 			preroutingChain = conn.AddChain(&nftables.Chain{
-				Name:     "PREROUTING",
+				Name:     chainNameManglePrerouting,
 				Table:    mangleTable,
 				Type:     nftables.ChainTypeFilter,
 				Hooknum:  nftables.ChainHookPrerouting,
@@ -2296,11 +2292,11 @@ func (n *nftablesRunner) AddConnmarkSaveRule() error {
 		})
 
 		// Get or create OUTPUT chain
-		outputChain, err := getChainFromTable(conn, mangleTable, "OUTPUT")
+		outputChain, err := getChainFromTable(conn, mangleTable, chainNameMangleOutput)
 		if err != nil {
 			// Chain doesn't exist, create it
 			outputChain = conn.AddChain(&nftables.Chain{
-				Name:     "OUTPUT",
+				Name:     chainNameMangleOutput,
 				Table:    mangleTable,
 				Type:     nftables.ChainTypeFilter,
 				Hooknum:  nftables.ChainHookOutput,
@@ -2331,11 +2327,11 @@ func (n *nftablesRunner) DelConnmarkSaveRule() error {
 	for _, table := range n.getTables() {
 		mangleTable := &nftables.Table{
 			Family: table.Proto,
-			Name:   "mangle",
+			Name:   tableNameDedicated,
 		}
 
 		// Remove PREROUTING rule - look for restore-mark rule by UserData
-		preroutingChain, err := getChainFromTable(conn, mangleTable, "PREROUTING")
+		preroutingChain, err := getChainFromTable(conn, mangleTable, chainNameManglePrerouting)
 		if err == nil {
 			rules, _ := conn.GetRules(preroutingChain.Table, preroutingChain)
 			for _, rule := range rules {
@@ -2347,7 +2343,7 @@ func (n *nftablesRunner) DelConnmarkSaveRule() error {
 		}
 
 		// Remove OUTPUT rule - look for save-mark rule by UserData
-		outputChain, err := getChainFromTable(conn, mangleTable, "OUTPUT")
+		outputChain, err := getChainFromTable(conn, mangleTable, chainNameMangleOutput)
 		if err == nil {
 			rules, _ := conn.GetRules(outputChain.Table, outputChain)
 			for _, rule := range rules {
@@ -2409,6 +2405,13 @@ func NfTablesCleanUp(logf logger.Logf) {
 	for _, table := range tables {
 		// These table names were used briefly in 1.48.0.
 		if table.Name == "ts-filter" || table.Name == "ts-nat" {
+			conn.DelTable(table)
+			if err := conn.Flush(); err != nil {
+				logf("cleanup: flush delete table %s: %s", table.Name, err)
+			}
+		}
+
+		if table.Name == tableNameDedicated {
 			conn.DelTable(table)
 			if err := conn.Flush(); err != nil {
 				logf("cleanup: flush delete table %s: %s", table.Name, err)
